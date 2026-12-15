@@ -11,35 +11,66 @@ app.use((req, res, next) => {
     next();
 });
 
-// Баланс в памяти (при перезапуске сбрасывается)
-const balances = {};
+// users[userId] = { balance, deposited, withdrawn }
+const users = {};
+
+function getUser(id) {
+    if (!users[id]) users[id] = { balance: 1000, deposited: 0, withdrawn: 0 };
+    return users[id];
+}
 
 app.get('/', (req, res) => {
     res.send('Mines backend is running');
 });
 
-// Получить баланс
+// Получить баланс и статистику
 app.get('/balance/:userId', (req, res) => {
-    const id = req.params.userId;
-    if (!balances[id]) balances[id] = 1000;
-    res.json({ balance: balances[id] });
+    const u = getUser(req.params.userId);
+    res.json({ balance: u.balance, deposited: u.deposited, withdrawn: u.withdrawn });
 });
 
 // Списать ставку
 app.post('/bet', (req, res) => {
     const { userId, amount } = req.body;
-    if (!balances[userId]) balances[userId] = 1000;
-    if (balances[userId] < amount) return res.status(400).json({ error: 'Недостаточно средств' });
-    balances[userId] -= amount;
-    res.json({ balance: balances[userId] });
+    const u = getUser(userId);
+    if (amount <= 0) return res.status(400).json({ error: 'Некорректная сумма' });
+    if (u.balance < amount) return res.status(400).json({ error: 'Недостаточно средств' });
+    u.balance -= amount;
+    res.json({ balance: u.balance, deposited: u.deposited, withdrawn: u.withdrawn });
 });
 
 // Зачислить выигрыш
 app.post('/win', (req, res) => {
     const { userId, amount } = req.body;
-    if (!balances[userId]) balances[userId] = 1000;
-    balances[userId] += amount;
-    res.json({ balance: balances[userId] });
+    const u = getUser(userId);
+    if (amount <= 0) return res.status(400).json({ error: 'Некорректная сумма' });
+    u.balance += amount;
+    res.json({ balance: u.balance, deposited: u.deposited, withdrawn: u.withdrawn });
+});
+
+// Пополнение (ручное подтверждение админом)
+app.post('/deposit', (req, res) => {
+    const { userId, amount } = req.body;
+    const u = getUser(userId);
+    if (amount <= 0) return res.status(400).json({ error: 'Некорректная сумма' });
+    u.balance += amount;
+    u.deposited += amount;
+    res.json({ balance: u.balance, deposited: u.deposited, withdrawn: u.withdrawn });
+});
+
+// Вывод (с антиминусом: нельзя вывести больше, чем внёс + выиграл)
+app.post('/withdraw', (req, res) => {
+    const { userId, amount } = req.body;
+    const u = getUser(userId);
+    if (amount <= 0) return res.status(400).json({ error: 'Некорректная сумма' });
+    if (u.balance < amount) return res.status(400).json({ error: 'Недостаточно средств на балансе' });
+    // антиминус: сумма вывода не может превышать deposited (внесённое)
+    if (amount > u.deposited) {
+        return res.status(400).json({ error: 'Вывод не может превышать сумму пополнений' });
+    }
+    u.balance -= amount;
+    u.withdrawn += amount;
+    res.json({ balance: u.balance, deposited: u.deposited, withdrawn: u.withdrawn });
 });
 
 app.listen(PORT, () => {
